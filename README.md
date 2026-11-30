@@ -85,6 +85,20 @@ CREATE TABLE IF NOT EXISTS messages (
     PRIMARY KEY (user_id, message_id)
 );
 
+-- ④ message_map 表（双向删除/清空/编辑同步映射表，代码启动时也会自动建表）
+
+CREATE TABLE IF NOT EXISTS message_map (
+    admin_msg_id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL,
+    user_msg_id TEXT NOT NULL,
+    topic_id TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    content_type TEXT DEFAULT 'other',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_message_map_user_msg ON message_map(user_id, user_msg_id);
+CREATE INDEX IF NOT EXISTS idx_message_map_topic ON message_map(topic_id, created_at);
+
 如果表格不太好理解，可以分别复制这三段表格的代码内容
 
 ### 步骤二：创建 Worker 服务并部署代码
@@ -124,14 +138,22 @@ CREATE TABLE IF NOT EXISTS messages (
 
 ### 步骤五：设置 Webhook
 
-这是最后一步，需要将您的 Worker URL 注册到 Telegram。您可以在浏览器中访问以下 URL 完成设置：
+这是最后一步，需要将您的 Worker URL 注册到 Telegram。您可以在浏览器中访问以下 URL 完成设置（建议显式带上 `allowed_updates` 以启用表情回应一键双向撤回）：
 
 ```
-https://api.telegram.org/bot<您的BOT_TOKEN>/setWebhook?url=<您的Worker服务URL>
+https://api.telegram.org/bot<您的BOT_TOKEN>/setWebhook?url=<您的Worker服务URL>&allowed_updates=["message","edited_message","callback_query","message_reaction"]
 
-示例https://api.telegram.org/bot112223333444:AAE5HI-vbxmidWhdbVVuvTO-5556666777/setWebhook?url=https://tgbot.xxxxxx.worker/
+示例https://api.telegram.org/bot112223333444:AAE5HI-vbxmidWhdbVVuvTO-5556666777/setWebhook?url=https://tgbot.xxxxxx.worker/&allowed_updates=["message","edited_message","callback_query","message_reaction"]
 ```
 如果返回 `{"ok":true,"result":true,"description":"Webhook was set"}`，则表示部署成功。
+> 已经部署过老版本的用户，也可以直接私聊 Bot 发送 `/start` → 进入 **「🗑️ 双向删除/撤回设置」** → 点击 **「🔄 一键同步 Webhook」** 自动开启表情撤回事件订阅。
+
+### 双向消息删除与清空用法（需确认机器人在管理群拥有「删除消息」权限）
+* **单条双向撤回（指令）**：在用户话题中**回复**任意一条消息（自己发出的或对方发来的均可），发送 `/del`（或 `.d` / `/撤回`），双端消息及指令本身自动删除。
+* **单条双向撤回（表情）**：在用户话题中直接给目标消息点 `👎` 或 `💩` 表情回应（可在 `/start` 菜单自定义表情），即刻双端删除。
+* **批量双向清空**：在用户话题中发送 `/clear`（清空全部已记录消息）或 `/clear 20`（清空最近 20 条，单次上限 500 条），同步清空双方消息且自动保护顶部资料卡。
+* **编辑消息原地同步**：管理员在话题中编辑已发回复，自动同步原地修改对方私聊窗口中的消息内容。
+* **Telegram 48 小时限制说明**：受 Telegram 官方限制，超过 48 小时的私聊消息无法直接删除；对于管理员发出的超期消息，单条 `/del` 或表情撤回会自动降级为原地改写为「（该消息已撤回）」。
 
 **现在，管理员私聊 Bot 发送 `/start` 即可进入配置菜单。**
 
