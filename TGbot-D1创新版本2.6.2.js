@@ -762,48 +762,20 @@ async function ensureBlockLogTopicExists(env) {
 
     const notifyTopicId = expectedTopicId || mapRow.topic_id.toString();
 
-    // 3. 删除对方私聊窗口中的对应消息
+    // 3. 删除对方私聊窗口中的对应消息（超期无法删除时不改写对方内容，避免留下“已撤回”痕迹）
     const userDelRes = await safeDeleteMessage(mapRow.user_id, mapRow.user_msg_id, env);
-    let fallbackEdited = false;
 
-    // 4. 若超过 48 小时导致无法删除管理员发出的消息，降级为原地改写为「已撤回」
-    if (!userDelRes.ok && mapRow.direction === 'out') {
-        try {
-            if (mapRow.content_type === 'text') {
-                await telegramApi(env.BOT_TOKEN, "editMessageText", {
-                    chat_id: mapRow.user_id,
-                    message_id: Number(mapRow.user_msg_id),
-                    text: "<i>（该消息已撤回）</i>",
-                    parse_mode: "HTML",
-                });
-                fallbackEdited = true;
-            } else if (mapRow.content_type === 'caption') {
-                await telegramApi(env.BOT_TOKEN, "editMessageCaption", {
-                    chat_id: mapRow.user_id,
-                    message_id: Number(mapRow.user_msg_id),
-                    caption: "<i>（该消息已撤回）</i>",
-                    parse_mode: "HTML",
-                });
-                fallbackEdited = true;
-            }
-        } catch (editErr) {
-            console.warn("48h fallback edit failed:", editErr?.message || editErr);
-        }
-    }
-
-    // 5. 删除管理群话题里的原消息
+    // 4. 删除管理群话题里的原消息
     const adminDelRes = await safeDeleteMessage(adminGroupIdStr, targetAdminMsgId, env);
 
-    // 6. 清理 D1 映射表与内容缓存
+    // 5. 清理 D1 映射表与内容缓存
     await dbMessageMapDeleteByAdminMsgId(targetAdminMsgId, env);
     const trackedMsgId = mapRow.direction === 'in' ? mapRow.user_msg_id : mapRow.admin_msg_id;
     await dbMessageDataDelete(mapRow.user_id, trackedMsgId, env).catch(() => {});
 
-    // 7. 结果反馈：双端成功则静默无痕；若对方侧未彻底删除则给出简短提醒
+    // 6. 结果反馈：双端成功则静默无痕；若对方侧未彻底删除则仅在管理群内部提醒
     if (!userDelRes.ok) {
-        const tip = fallbackEdited
-            ? "⚠️ 对方侧消息可能超过 48 小时无法直接删除，已将对方消息内容替换为「已撤回」，并清理了管理群原消息。"
-            : `⚠️ 已删除管理群消息，但对方侧未能删除（通常因超过 Telegram 48 小时限制）：${escapeHtml(userDelRes.error || '未知错误')}`;
+        const tip = `⚠️ 已删除管理群消息，但对方侧未能删除（通常因超过 Telegram 48 小时限制，未对对方做任何改动）：${escapeHtml(userDelRes.error || '未知错误')}`;
         await telegramApi(env.BOT_TOKEN, "sendMessage", {
             chat_id: adminGroupIdStr,
             message_thread_id: notifyTopicId,
@@ -819,7 +791,7 @@ async function ensureBlockLogTopicExists(env) {
         }).catch(() => {});
     }
 
-    return { ok: userDelRes.ok && adminDelRes.ok, userDelRes, adminDelRes, fallbackEdited };
+    return { ok: userDelRes.ok && adminDelRes.ok, userDelRes, adminDelRes };
   }
 
   /**
